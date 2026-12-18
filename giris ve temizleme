@@ -1,0 +1,40 @@
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, r2_score
+
+QOVLUQ = Path.cwd()
+GIRIS = QOVLUQ / "qrup4_banklar.csv"
+if not GIRIS.exists():
+    raise FileNotFoundError("qrup4_banklar.csv tapılmadı. CSV faylını kodla eyni qovluğa yükləyin.")
+
+ham = pd.read_csv(GIRIS)
+print("İlkin ölçü:", ham.shape)
+print("Sütun tipləri:\n", ham.dtypes)
+print("Boş xanalar:\n", ham.isna().sum())
+print("Təkrar sətirlər:", ham.duplicated().sum())
+print("Məhsul tipləri:", ham["mehsul_tipi"].unique())
+print("Faiz statistikası:\n", ham["illik_faiz"].describe())
+
+temiz = ham.copy()
+temiz["mehsul_tipi"] = temiz["mehsul_tipi"].astype(str).str.strip().str.capitalize()
+temiz = temiz.drop_duplicates().copy()
+# 50%-dən böyük faiz bu layihədə məntiqsiz göstərici kimi qəbul edilir.
+temiz.loc[temiz["illik_faiz"] > 50, "illik_faiz"] = float("nan")
+temiz = temiz.sort_values(["bank", "mehsul_tipi", "muddet_ay"]).reset_index(drop=True)
+# Eyni bank və məhsul daxilində müddətə görə xətti interpolasiya.
+temiz["illik_faiz"] = (temiz.groupby(["bank", "mehsul_tipi"])["illik_faiz"]
+                       .transform(lambda s: s.interpolate(limit_direction="both")))
+# Minimum məbləğ boşdursa eyni bank/məhsul qrupunun medianı ilə doldurulur.
+temiz["min_mebleg"] = (temiz["min_mebleg"].fillna(
+    temiz.groupby(["bank", "mehsul_tipi"])["min_mebleg"].transform("median")))
+if temiz.isna().any().any():
+    raise ValueError("Təmizləmədən sonra boş xana qalıb. Məlumatı yoxlayın.")
+if temiz.duplicated().any():
+    raise ValueError("Təmizləmədən sonra təkrar sətir qalıb.")
+if set(temiz["mehsul_tipi"]) != {"Kredit", "Əmanət"}:
+    raise ValueError("Məhsul tipi gözlənilən dəyərlərlə uyğun deyil.")
+temiz.to_csv(QOVLUQ / "qrup4_temiz.csv", index=False, encoding="utf-8-sig")
+print("Təmiz ölçü:", temiz.shape)
+print("Məhsul üzrə sətirlər:\n", temiz["mehsul_tipi"].value_counts())
